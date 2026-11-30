@@ -17,19 +17,39 @@ HELM = SNAP / "microk8s-helm.wrapper"
 KUBELET_DIR = SNAP_COMMON / "var" / "lib" / "kubelet"
 
 # Addon specifics
+CSI_DRIVERS_REPOSITORY = "https://ceph.github.io/ceph-csi-operator"
+CSI_DRIVERS_VERSION = "1.1.0"
+CSI_DRIVERS_VALUES = DIR / "ceph-csi-drivers-values.yaml"
 ROOK_PLUGINS = [
     "connect-external-ceph",
     ".rook-create-external-cluster-resources.py",
     ".rook-import-external-cluster.sh",
 ]
+CSI_CHART_MIN_ROOK = (1, 20)
+
+
+def csi_chart_needed(rook_version: str) -> bool:
+    """Since Rook v1.20, the Rook operator does not deploy the Ceph CSI drivers."""
+    try:
+        major, minor = (int(part) for part in rook_version.lstrip("v").split(".")[:2])
+    except ValueError:
+        raise click.ClickException(f"Cannot read Rook version '{rook_version}'.")
+    return (major, minor) >= CSI_CHART_MIN_ROOK
 
 
 @click.command()
-@click.option("--rook-version", default="v1.18.7")
+@click.option("--rook-version", default="v1.21.2")
 @click.option("--rook-repository", default="https://charts.rook.io/release")
 @click.option("--set", "helm_set", multiple=True)
 @click.option("-f", "--values", "helm_values", multiple=True, type=click.Path(exists=True))
 def main(rook_version: str, rook_repository: str, helm_set: list, helm_values: list):
+    install_csi_chart = csi_chart_needed(rook_version)
+    if not install_csi_chart:
+        click.echo(
+            f"WARNING: Rook {rook_version} is deprecated. Support for Rook versions "
+            "before v1.20 will be removed in a future release."
+        )
+
     click.echo(f"Add Rook Helm repository {rook_repository}")
     subprocess.run([HELM, "repo", "add", "rook-release", rook_repository])
     subprocess.run([HELM, "repo", "update", "rook-release"])
@@ -41,8 +61,10 @@ def main(rook_version: str, rook_repository: str, helm_set: list, helm_values: l
         f"--version={rook_version}",
         "--create-namespace",
         "--namespace=rook-ceph",
-        f"--set=csi.kubeletDirPath={KUBELET_DIR}",
     ]
+    if not install_csi_chart:
+        # Before Rook v1.20, the Rook operator deploys the Ceph CSI drivers.
+        helm_args.append(f"--set=csi.kubeletDirPath={KUBELET_DIR}")
 
     for arg in helm_set:
         helm_args.extend(["--set", arg])
@@ -51,6 +73,30 @@ def main(rook_version: str, rook_repository: str, helm_set: list, helm_values: l
 
     click.echo(f"Install Rook version {rook_version}")
     subprocess.run([HELM, *helm_args])
+
+    if install_csi_chart:
+        # Since Rook v1.20, the Ceph CSI drivers are not deployed by the Rook operator and must
+        # be installed separately with the ceph-csi-drivers chart.
+        click.echo(f"Add Ceph CSI Helm repository {CSI_DRIVERS_REPOSITORY}")
+        subprocess.run([HELM, "repo", "add", "ceph-csi-operator", CSI_DRIVERS_REPOSITORY])
+        subprocess.run([HELM, "repo", "update", "ceph-csi-operator"])
+
+        click.echo(f"Install Ceph CSI drivers version {CSI_DRIVERS_VERSION}")
+        subprocess.check_call(
+            [
+                HELM,
+                "install",
+                "ceph-csi-drivers",
+                "ceph-csi-operator/ceph-csi-drivers",
+                f"--version={CSI_DRIVERS_VERSION}",
+                "--namespace=rook-ceph",
+                f"--values={CSI_DRIVERS_VALUES}",
+                f"--set=operatorConfig.driverSpecDefaults.nodePlugin.kubeletDirPath={KUBELET_DIR}",
+                # Keep the csi-snapshotter sidecars that the Rook operator deployed before v1.20.
+                "--set=drivers.rbd.snapshotPolicy=volumeSnapshot",
+                "--set=drivers.cephfs.snapshotPolicy=volumeSnapshot",
+            ]
+        )
 
     click.echo("Creating 'microk8s connect-external-ceph' command")
     for plugin in ROOK_PLUGINS:

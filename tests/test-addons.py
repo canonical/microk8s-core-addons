@@ -356,6 +356,7 @@ class TestAddons(object):
         microk8s_disable("cert-manager")
         microk8s_disable("host-access")
 
+    @pytest.mark.skip(reason="MinIO addon is deprecated; upstream images unavailable")
     def test_minio_addon(self):
         """
         Test MinIO.

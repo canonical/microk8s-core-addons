@@ -2,9 +2,7 @@ name: Run tests
 
 on:
   pull_request:
-    branches: [main]
-  push:
-    branches: [main]
+    branches: [1.37]
 
 jobs:
   run-tests:
@@ -13,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        channel: [latest/edge, latest/edge/strict]
+        channel: [1.37/edge, 1.37-strict/edge]
 
     steps:
       - name: Check out code
@@ -34,7 +32,7 @@ jobs:
           # expires, so the strict leg ended up testing the classic snap under a
           # different name. Drop it for the strict leg so a missing strict
           # revision is a loud install failure instead of a silent false pass.
-          if [[ "${{ matrix.channel }}" == "latest/edge/strict" ]]
+          if [[ "${{ matrix.channel }}" == "1.37-strict/edge" ]]
           then
             sudo snap install microk8s --channel=${{ matrix.channel }}
             # Belt-and-braces: assert the installed snap is actually strict-confined.
@@ -58,7 +56,7 @@ jobs:
           export POD_CIDR="10.200.0.0/16"
           export POD_GATEWAY="10.200.0.1"
           export UNDER_TIME_PRESSURE="True"
-          if [[ "${{ matrix.channel }}" == "latest/edge/strict" ]]
+          if [[ "${{ matrix.channel }}" == "1.37-strict/edge" ]]
           then
             export STRICT="yes"
           fi
